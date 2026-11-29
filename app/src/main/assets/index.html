@@ -824,7 +824,7 @@ function viewKids() {
   var h = '';
   if (lsGet('presetLoaded') !== PRESET_VERSION) {
     h += '<div class="card" style="--c:#f59e0b"><h2>📋 Your chore list is ready</h2>' +
-      '<div class="sub" style="margin:6px 0 12px">Load the chores from your spreadsheet (Addison 13, Maximus 13, Emery 9). This replaces the chores in the app; money already earned stays.</div>' +
+      '<div class="sub" style="margin:6px 0 12px">Load the chores from your spreadsheet (Addison 13, Maximus 13, Emery 9 — updated Nov 29). This replaces the chores in the app; money already earned stays.</div>' +
       '<div class="btns"><button class="btn grn" data-act="preset" style="flex:2">Load my chore list</button><button class="btn" data-act="presetSkip" style="flex:1">Not now</button></div></div>';
   }
   S.kids.forEach(function (k) {
@@ -846,7 +846,7 @@ function viewKids() {
   return h;
 }
 
-var PRESET_VERSION = 'sheet-2026-11-22';
+var PRESET_VERSION = 'sheet-2026-11-29';
 var PRESET = {
   "addison": [
     [
@@ -919,7 +919,7 @@ var PRESET = {
       "Do laundry and put away",
       "👕",
       1,
-      "Mo,Th"
+      "Mo,Fr"
     ],
     [
       "Clean bathroom",
@@ -962,20 +962,20 @@ var PRESET = {
     [
       "Empty bathroom trash",
       "🗑️",
-      0.25,
+      0.5,
       "Th"
     ],
     [
       "Empty kitchen trash can",
       "🗑️",
-      0.25,
+      0.5,
       "Tu"
     ],
     [
-      "Do laundry and put away",
-      "👕",
-      0.75,
-      "Tu,Fr"
+      "Unload and load dishwasher",
+      "🍽️",
+      0.25,
+      "Su,Tu,Th"
     ],
     [
       "Vacuum room",
@@ -986,7 +986,7 @@ var PRESET = {
     [
       "Help outside or in the garage",
       "🚗",
-      0.75,
+      1,
       "Sa"
     ],
     [
@@ -1046,10 +1046,10 @@ var PRESET = {
       "Sa"
     ],
     [
-      "Water the plants",
-      "🌱",
+      "Put shoes away",
+      "👟",
       0.25,
-      "Mo"
+      "Mo,Th"
     ],
     [
       "Clean Barbie Town",
