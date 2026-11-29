@@ -70,6 +70,7 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;touch-
 .wrow{display:flex;align-items:center;gap:calc(.6*var(--u));padding:calc(.4*var(--u)) calc(.7*var(--u));border-radius:calc(.8*var(--u));background:#334155;border:calc(.3*var(--u)) solid transparent;width:100%;text-align:left}
 .wrow.full{background:#14532d}
 .wrow.rowcur{border-color:var(--c);background:#475569}
+.wrow.focus{border-color:#fde047;background:#475569;outline:calc(.25*var(--u)) solid var(--c)}
 .wd.fx{cursor:pointer}
 .wd.focus{outline:calc(.3*var(--u)) solid #fde047;outline-offset:calc(.15*var(--u));transform:scale(1.25)}
 .wrow .ic{font-size:calc(1.5*var(--u));width:calc(2*var(--u));text-align:center}
@@ -224,23 +225,27 @@ function toast(msg, ok) {
   clearTimeout(toast._t); toast._t = setTimeout(function () { t.className = 'hidden'; }, 3200);
 }
 function errMsg(e) { return (e && e.message ? e.message : String(e)).replace(/^Exception:\s*/, ''); }
-// ---- weekly rules (same as the server): a chore done early counts for its next day, a missed one can be caught up until Saturday
+// ---- weekly rules (same as the server). The week runs Monday to Sunday.
 var DAY_LETTERS = ['S','M','T','W','T','F','S'];
+var DAY_ORDER = [1, 2, 3, 4, 5, 6, 0];                 // Monday first
+function P(d) { return (d + 6) % 7; }                  // position in the week: Monday 0 ... Sunday 6
 var tvMode = 'today';
 function isBonus(c) { return String(c.days || '').indexOf('bonus:') === 0; }
 function schedDays(days) {
   days = String(days || 'daily').trim();
-  if (days.indexOf('bonus:') === 0) return S && days.slice(6) === S.weekStart ? [6] : [];
+  if (days.indexOf('bonus:') === 0) return S && days.slice(6) === S.weekStart ? [0] : [];   // due by Sunday
   if (!days || days.toLowerCase() === 'daily') return [0,1,2,3,4,5,6];
   return days.split(/[\s,]+/).map(function (x) { return DAYS.indexOf(x); }).filter(function (i) { return i >= 0; }).sort(function (a, b) { return a - b; });
 }
+function byPos(a, b) { return P(a) - P(b); }
 function coverage(occ, comps) {
   var cov = {};
-  comps.forEach(function (cd) {
+  occ = occ.slice().sort(byPos);
+  comps.slice().sort(byPos).forEach(function (cd) {
     if (occ.indexOf(cd) >= 0 && cov[cd] === undefined) { cov[cd] = cd; return; }
-    var past = occ.filter(function (o) { return o < cd && cov[o] === undefined; });
+    var past = occ.filter(function (o) { return P(o) < P(cd) && cov[o] === undefined; });
     if (past.length) { cov[past[0]] = cd; return; }
-    var fut = occ.filter(function (o) { return o > cd && cov[o] === undefined; });
+    var fut = occ.filter(function (o) { return P(o) > P(cd) && cov[o] === undefined; });
     if (fut.length) cov[fut[0]] = cd;
   });
   return cov;
@@ -252,7 +257,7 @@ function wk(c) {
     return {occ: occ, cov: cv, legacy: true, doneToday: !!c.done, count: c.done ? 1 : 0};
   }
   var cov = coverage(occ, c.weekDone), doneToday = c.weekDone.indexOf(S.dow) >= 0;
-  var missed = occ.filter(function (o) { return o < S.dow && cov[o] === undefined; });
+  var missed = occ.filter(function (o) { return P(o) < P(S.dow) && cov[o] === undefined; }).sort(byPos);
   return {occ: occ, cov: cov, legacy: false, doneToday: doneToday, count: c.weekDone.length, catchable: missed};
 }
 function activeChores(k) {
@@ -276,7 +281,7 @@ function todayChores(k) {
       c.done = true;
       var o = null; for (var key in w.cov) if (w.cov[key] === S.dow) o = +key;
       if (o === null) return false;
-      c.day = o; c.tag = o > S.dow ? 'done early' : 'caught up';
+      c.day = o; c.tag = P(o) > P(S.dow) ? 'done early' : 'caught up';
       return true;
     }
     if (missed.length) { c.done = false; c.day = missed[0]; c.tag = 'catch up · ' + DAYS[missed[0]]; return true; }
@@ -303,25 +308,25 @@ function weekStats(k) {
 }
 function weekCells(c, ci, ri, act) {
   var w = wk(c), h = '';
-  for (var d = 0; d < 7; d++) {
+  DAY_ORDER.forEach(function (d) {
     var cls = 'off', mark = '';
     if (w.occ.indexOf(d) >= 0) {
       if (w.cov[d] !== undefined) { cls = 'ok'; mark = '✓'; }
-      else if (d < S.dow) { if (!w.legacy) { cls = 'miss'; mark = '!'; } else { cls = 'gone'; mark = '✕'; } }
+      else if (P(d) < P(S.dow)) { if (!w.legacy) { cls = 'miss'; mark = '!'; } else { cls = 'gone'; mark = '✕'; } }
       else { cls = 'todo'; }
     }
     var attrs = '';
     if (cls !== 'off' && ci !== undefined) attrs = ' data-c="' + ci + '" data-r="' + ri + '" data-d="' + d + '"';
     if (cls !== 'off' && act) attrs = ' data-act="pday" data-kid="' + act.kid + '" data-id="' + c.id + '" data-d="' + d + '"';
     var fx = (cls !== 'off' && ci !== undefined) ? ' fx' : '';
-    var foc = (fx && !tvView && !focus.bar && tvMode === 'week' && focus.c === ci && focus.r === ri && focus.d === d) ? ' focus' : '';
+    var foc = (fx && !tvView && !focus.bar && focus.inRow && tvMode === 'week' && focus.c === ci && focus.r === ri && focus.d === d) ? ' focus' : '';
     h += '<span class="wd ' + cls + fx + foc + (d === S.dow ? ' now' : '') + '"' + attrs + '>' + mark + '</span>';
-  }
+  });
   return '<span class="wdays">' + h + '</span>';
 }
 function weekHead() {
-  return '<div class="whead"><span class="sp"></span><span class="wdays">' + DAY_LETTERS.map(function (l, d) {
-    return '<span class="wd' + (d === S.dow ? ' now' : '') + '">' + l + '</span>'; }).join('') + '</span></div>';
+  return '<div class="whead"><span class="sp"></span><span class="wdays">' + DAY_ORDER.map(function (d) {
+    return '<span class="wd' + (d === S.dow ? ' now' : '') + '">' + DAY_LETTERS[d] + '</span>'; }).join('') + '</span></div>';
 }
 // Check off / undo one day of the week (default today). Returns false if nothing changed.
 function optimisticToggle(k, c, day) {
@@ -361,14 +366,14 @@ function renderTV() {
   var el = document.getElementById('tv');
   var d = new Date();
   var week = tvMode === 'week';
-  var tabs = '<div class="tvtabs">' + ['today:Today', 'week:This week', 'bonus:+ Bonus'].map(function (t, i) {
+  var tabs = '<div class="tvtabs">' + ['today:Today', 'week:This week', 'bonus:+ Bonus', 'takeout:💵 Take out'].map(function (t, i) {
     var p = t.split(':');
     return '<button class="tab fx' + (tvMode === p[0] ? ' on' : '') + (!tvView && focus.bar && focus.b === i ? ' focus' : '') + '" data-tab="' + p[0] + '" data-i="' + i + '">' + p[1] + '</button>';
   }).join('') + '</div>';
   var html = (tvView ? '<button class="backbtn" data-back="1">← Back to parent</button>' : '') +
     '<header><div><h1>⭐ ' + (week ? 'This Week\'s Chores' : 'Today\'s Chores') + '</h1>' + tabs + '<div class="hint">' +
     (tvView ? 'This is what the kids see on the TV · tap a chore to check it' :
-      (week ? '◀ ▶ pick a day · OK to check it off · go back to catch up or work ahead' : 'Use ◀ ▶ ▲ ▼ to move · OK to check off · ▲ for This week')) + '</div></div>' +
+      (week ? (focus.inRow ? '◀ ▶ pick the day · OK to check it off · Back when done' : '▲ ▼ pick a chore · ◀ ▶ switch kids · OK to open it') : 'Use ◀ ▶ ▲ ▼ to move · OK to check off · ▲ for This week')) + '</div></div>' +
     '<div class="date">' + DAY_NAMES[d.getDay()] + ', ' + d.toLocaleDateString(undefined, {month: 'long', day: 'numeric'}) + '</div></header><div class="cols">';
   if (week) { el.innerHTML = html + S.kids.map(renderWeekCol).join('') + '</div>'; scrollFocus(el); return; }
   S.kids.forEach(function (k, ci) {
@@ -402,20 +407,21 @@ function scrollFocus(el) {
 function renderWeekCol(k, ci) {
   var st = weekStats(k), list = activeChores(k);
   var h = '<section class="col" style="--c:' + esc(k.color) + '"><div class="col-head"><h2>' + esc(k.name) + '</h2>' +
-    '<div><div class="stars">' + st.done + ' / ' + st.total + '</div><div class="progress">done this week</div></div></div>';
+    '<div><div class="stars">' + st.done + ' / ' + st.total + ' done</div><div class="progress">' + money(st.earned) + ' of ' + money(st.possible) + ' earned</div></div></div>';
   if (st.total && st.done >= st.total) h += '<div class="alldone">🏆 Whole week done! 🏆</div>';
   h += weekHead() + '<div class="list week">';
   if (!list.length) h += '<div class="empty">No chores yet</div>';
   list.forEach(function (c, ri) {
     var w = wk(c), full = w.count >= w.occ.length && w.occ.length > 0;
-    var f = (!tvView && !focus.bar && focus.c === ci && focus.r === ri) ? ' rowcur' : '';
+    var on = !tvView && !focus.bar && focus.c === ci && focus.r === ri;
+    var f = on ? (focus.inRow ? ' rowcur' : ' focus') : '';
     h += '<div class="wrow' + (full ? ' full' : '') + f + '" data-row="' + ci + '_' + ri + '">' +
       '<span class="ic">' + esc(c.icon) + '</span><span class="nm">' + esc(c.name) + '</span>' + weekCells(c, ci, ri) + '</div>';
   });
   return h + '</div><div class="bank">' +
-    '<div class="wk"><small>Earned this week</small><b class="money">' + money(st.earned) + '</b></div>' +
-    '<div class="sv"><small>Can earn</small><b class="money">' + money(st.possible) + '</b></div>' +
-    '<div class="sp"><small>💰 / 🛍️</small><b class="money">' + money(k.savings + k.spending) + '</b></div></div></section>';
+    '<div class="wk"><small>Total</small><b class="money">' + money(round2(k.savings + k.spending)) + '</b></div>' +
+    '<div class="sv"><small>💰 Savings</small><b class="money">' + money(k.savings) + '</b></div>' +
+    '<div class="sp"><small>🛍️ Spending</small><b class="money">' + money(k.spending) + '</b></div></div></section>';
 }
 
 function bindTvClicks() {
@@ -426,6 +432,7 @@ function bindTvClicks() {
     var b = e.target.closest ? e.target.closest('.fx') : null;
     if (!b) return;
     if (b.dataset.tab === 'bonus') { openBonus(); return; }
+    if (b.dataset.tab === 'takeout') { openTakeout(); return; }
     if (b.dataset.tab) { setTvMode(b.dataset.tab); return; }
     focus.bar = false; focus.c = +b.dataset.c; focus.r = +b.dataset.r;
     if (b.dataset.d !== undefined) { focus.d = +b.dataset.d; tvToggle(focus.c, focus.r, focus.d); }
@@ -457,32 +464,46 @@ function clampFocus() {
   focus.c = Math.max(0, Math.min(focus.c, S.kids.length - 1));
   var list = listFor(S.kids[focus.c]), len = list.length;
   focus.r = len ? Math.max(0, Math.min(focus.r, len - 1)) : 0;
-  if (tvMode === 'week' && list[focus.r]) {           // land on the nearest day this chore is scheduled
-    if (focus.d === undefined) focus.d = S.dow;
-    var occ = schedDays(list[focus.r].days), best = occ[0];
-    occ.forEach(function (d) { if (Math.abs(d - focus.d) < Math.abs(best - focus.d)) best = d; });
-    focus.d = best;
+  if (tvMode === 'week' && focus.inRow && list[focus.r]) {   // stay on a day this chore is scheduled
+    var occ = schedDays(list[focus.r].days).sort(byPos);
+    if (occ.indexOf(focus.d) < 0) focus.d = occ[0];
   }
+  if (tvMode === 'week' && !list[focus.r]) focus.inRow = false;
 }
 
+// Week view: open a chore so ◀ ▶ walk its days. Start on the first missed day, else today, else the next one.
+function openRow() {
+  var c = listFor(S.kids[focus.c])[focus.r]; if (!c) return;
+  var w = wk(c), occ = w.occ.slice().sort(byPos);
+  if (!occ.length) return;
+  var pick = (w.catchable && w.catchable[0] !== undefined) ? w.catchable[0]
+    : occ.filter(function (d) { return P(d) >= P(S.dow) && w.cov[d] === undefined; })[0];
+  focus.d = pick !== undefined ? pick : occ[0];
+  focus.inRow = true;
+  renderTV();
+}
 function setTvMode(m) {
   if (tvMode === m) return;
-  tvMode = m; focus.r = 0; focus.d = S.dow; clampFocus(); renderTV();
+  tvMode = m; focus.r = 0; focus.inRow = false; clampFocus(); renderTV();
 }
 function moveFocus(dc, dr) {
   if (focus.bar) {                                     // on the Today / This week buttons
-    if (dc) { focus.b = Math.max(0, Math.min(2, focus.b + dc)); if (focus.b < 2) setTvMode(focus.b ? 'week' : 'today'); paintFocus(); return; }
+    if (dc) { focus.b = Math.max(0, Math.min(3, focus.b + dc)); if (focus.b < 2) setTvMode(focus.b ? 'week' : 'today'); paintFocus(); return; }
     if (dr > 0) { focus.bar = false; focus.r = 0; clampFocus(); }
     paintFocus(); return;
   }
-  if (dr < 0 && focus.r === 0) { focus.bar = true; focus.b = tvMode === 'week' ? 1 : 0; paintFocus(); return; }
-  if (tvMode === 'week' && dc) {                       // move along this chore's days, then on to the next kid
-    var row = listFor(S.kids[focus.c])[focus.r];
-    var occ = row ? schedDays(row.days) : [];
-    var next = occ.filter(function (d) { return dc > 0 ? d > focus.d : d < focus.d; });
-    if (next.length) { focus.d = dc > 0 ? next[0] : next[next.length - 1]; paintFocus(); return; }
-    focus.d = dc > 0 ? 0 : 6;
+  if (tvMode === 'week' && focus.inRow) {              // inside a chore: ◀ ▶ walk its days, ▲ ▼ leave it
+    if (dc) {
+      var row = listFor(S.kids[focus.c])[focus.r];
+      var occ = row ? schedDays(row.days).sort(byPos) : [];
+      var next = occ.filter(function (d) { return dc > 0 ? P(d) > P(focus.d) : P(d) < P(focus.d); });
+      if (next.length) focus.d = dc > 0 ? next[0] : next[next.length - 1];
+      paintFocus(); return;
+    }
+    focus.inRow = false;
+    renderTV();
   }
+  if (dr < 0 && focus.r === 0) { focus.bar = true; focus.b = tvMode === 'week' ? 1 : 0; paintFocus(); return; }
   if (dc) {
     var c = focus.c;
     for (var i = 0; i < S.kids.length; i++) {          // skip kids with nothing to show
@@ -497,10 +518,12 @@ function moveFocus(dc, dr) {
 }
 
 function paintFocus() {
-  var olds = document.querySelectorAll('#tv .fx.focus, #tv .rowcur');
+  var olds = document.querySelectorAll('#tv .focus, #tv .rowcur');
   for (var i = 0; i < olds.length; i++) { olds[i].classList.remove('focus'); olds[i].classList.remove('rowcur'); }
   if (tvView) return;
-  var sel = '#tv .fx[data-c="' + focus.c + '"][data-r="' + focus.r + '"]' + (tvMode === 'week' ? '[data-d="' + focus.d + '"]' : '');
+  var sel = tvMode !== 'week' ? '#tv .fx[data-c="' + focus.c + '"][data-r="' + focus.r + '"]'
+    : focus.inRow ? '#tv .fx[data-c="' + focus.c + '"][data-r="' + focus.r + '"][data-d="' + focus.d + '"]'
+    : '#tv .wrow[data-row="' + focus.c + '_' + focus.r + '"]';
   var el = focus.bar ? document.querySelector('#tv .tab[data-i="' + focus.b + '"]') : document.querySelector(sel);
   if (el && el.closest && el.closest('.wrow')) el.closest('.wrow').classList.add('rowcur');
   if (el) { el.classList.add('focus'); if (el.scrollIntoView) el.scrollIntoView({block: 'nearest'}); }
@@ -525,6 +548,7 @@ function tvToggle(ci, ri, day) {
 // ---------- bonus chore pop-up (needs the parent PIN) ----------
 var bf = {g: 0, i: 0}, bonusKid = null;
 function openBonus() {
+  bf.kind = 'bonus';
   var el = document.getElementById('bonus');
   bonusKid = (S.kids[focus.c] || S.kids[0] || {}).id;
   el.innerHTML = '<div class="bsheet"><h3>⭐ Add a bonus chore</h3>' +
@@ -542,7 +566,10 @@ function bonusEls(g) { return document.querySelectorAll('#bonus [data-bf="' + g 
 function bonusFocus(g, i) {
   var all = document.querySelectorAll('#bonus .kf');
   for (var x = 0; x < all.length; x++) all[x].classList.remove('kf');
-  bf.g = Math.max(0, Math.min(4, g));
+  bf.max = 0;
+  var tagged = document.querySelectorAll('#bonus [data-bf]');
+  for (var y = 0; y < tagged.length; y++) bf.max = Math.max(bf.max, +tagged[y].dataset.bf);
+  bf.g = Math.max(0, Math.min(bf.max, g));
   var els = bonusEls(bf.g); bf.i = Math.max(0, Math.min(els.length - 1, i));
   var el = els[bf.i]; if (!el) return;
   bf.opened = false;
@@ -553,20 +580,59 @@ function bonusPress(el) {
   if (el.dataset.kid) {
     bonusKid = el.dataset.kid;
     var ks = bonusEls(1); for (var x = 0; x < ks.length; x++) ks[x].classList.toggle('on', ks[x].dataset.kid === bonusKid);
+    showTakeoutBalance();
+  } else if (el.dataset.pick) {                    // one choice in a row of choices
+    var sib = bonusEls(el.dataset.bf); for (var z = 0; z < sib.length; z++) sib[z].classList.toggle('on', sib[z] === el);
   } else if (el.dataset.bact === 'cancel') closeBonus();
-  else if (el.dataset.bact === 'save') saveBonus();
+  else if (el.dataset.bact === 'save') { if (bf.kind === 'takeout') saveTakeout(); else saveBonus(); }
+}
+// ---------- take money out (spent it, or cash) ----------
+function openTakeout() {
+  bf.kind = 'takeout';
+  var el = document.getElementById('bonus');
+  bonusKid = (S.kids[focus.c] || S.kids[0] || {}).id;
+  el.innerHTML = '<div class="bsheet" style="border-top-color:#22c55e"><h3>💵 Take money out</h3>' +
+    '<label>Parent PIN</label><input id="bPin" type="password" inputmode="numeric" maxlength="8" data-bf="0" autocomplete="off">' +
+    '<label>Whose money</label><div class="bkids">' + S.kids.map(function (k) {
+      return '<button class="bk' + (k.id === bonusKid ? ' on' : '') + '" data-bf="1" data-kid="' + k.id + '">' + esc(k.name) + '</button>'; }).join('') + '</div>' +
+    '<label id="tBal"></label><div class="bkids">' +
+      '<button class="on" data-bf="2" data-pick="spending">🛍️ From spending</button><button data-bf="2" data-pick="savings">💰 From savings</button></div>' +
+    '<label>Amount ($)</label><input id="bAmt" type="number" inputmode="decimal" step="0.25" min="0" data-bf="3" placeholder="5.00">' +
+    '<label>What for</label><div class="bkids">' +
+      '<button class="on" data-bf="4" data-pick="spent">🛒 Spent it</button><button data-bf="4" data-pick="cash">💵 Cash out</button></div>' +
+    '<div class="bbtns"><button data-bf="5" data-bact="cancel">Cancel</button><button class="pri" data-bf="5" data-bact="save" style="background:#22c55e;color:#052e16">Take out</button></div></div>';
+  el.className = tvView ? 'phonetv' : '';
+  showTakeoutBalance();
+  bonusFocus(0, 0);
+}
+function showTakeoutBalance() {
+  var lab = document.getElementById('tBal'); if (!lab || bf.kind !== 'takeout') return;
+  var k = kidById(bonusKid) || {};
+  lab.textContent = 'Has 💰 ' + money(k.savings) + ' saved · 🛍️ ' + money(k.spending) + ' to spend';
+}
+function picked(g) { var on = document.querySelector('#bonus [data-bf="' + g + '"].on'); return on ? on.dataset.pick : null; }
+function saveTakeout() {
+  var pin = document.getElementById('bPin').value, amt = round2(parseFloat(document.getElementById('bAmt').value) || 0);
+  var bucket = picked(2) || 'spending', why = picked(4) || 'spent', k = kidById(bonusKid);
+  if (!pin) { toast('Enter the parent PIN'); bonusFocus(0, 0); return; }
+  if (!(amt > 0)) { toast('Enter how much'); bonusFocus(3, 0); return; }
+  if (amt > k[bucket] + 0.001) { toast(k.name + ' only has ' + money(k[bucket]) + ' in ' + bucket); bonusFocus(3, 0); return; }
+  busy = true; toast('Taking out…', true);
+  call('parent', pin, 'txn', {kidId: bonusKid, bucket: bucket, amount: -amt, note: why === 'cash' ? 'Cash out' : 'Spent', type: why === 'cash' ? 'cash' : 'spend'})
+    .then(function (st) { busy = false; closeBonus(); lastJson = ''; applyState(st); toast(money(amt) + ' taken out for ' + k.name, true); })
+    .catch(function (err) { busy = false; toast(errMsg(err)); if (/PIN/.test(errMsg(err))) { document.getElementById('bPin').value = ''; bonusFocus(0, 0); } });
 }
 function bonusKeys(e) {
   var k = e.key, code = e.keyCode, el = bonusEls(bf.g)[bf.i], typing = el && el.tagName === 'INPUT';
   if (k === 'Escape' || code === 27) { closeBonus(); }
-  else if (k === 'ArrowDown' || code === 40) { bonusFocus(bf.g + 1, bf.g + 1 === 4 ? 1 : 0); }
+  else if (k === 'ArrowDown' || code === 40) { bonusFocus(bf.g + 1, bf.g + 1 === bf.max ? 1 : 0); }
   else if (k === 'ArrowUp' || code === 38) { bonusFocus(bf.g - 1, 0); }
   else if (!typing && (k === 'ArrowRight' || code === 39)) { bonusFocus(bf.g, bf.i + 1); }
   else if (!typing && (k === 'ArrowLeft' || code === 37)) { bonusFocus(bf.g, bf.i - 1); }
   else if (k === 'Enter' || code === 13 || code === 23) {
     // first OK on a box opens the TV keyboard; OK again (or the keyboard's Next) moves on
     if (typing && !bf.opened) { bf.opened = true; return; }
-    if (typing) { bonusFocus(bf.g + 1, bf.g + 1 === 4 ? 1 : 0); }
+    if (typing) { bonusFocus(bf.g + 1, bf.g + 1 === bf.max ? 1 : 0); }
     else bonusPress(el);
   } else return;
   e.preventDefault();
@@ -590,6 +656,7 @@ document.addEventListener('click', function (e) {
 // Back button (Android): close whatever is open first
 window.handleBack = function () {
   if (!document.getElementById('bonus').classList.contains('hidden')) { closeBonus(); return 1; }
+  if (MODE === 'tv' && tvMode === 'week' && focus.inRow) { focus.inRow = false; renderTV(); return 1; }
   if (!document.getElementById('party').classList.contains('hidden')) { closeParty(); return 1; }
   var m = document.getElementById('modal'); if (m && m.className !== 'hidden') { m.className = 'hidden'; return 1; }
   if (tvView) { closeTvView(); return 1; }
@@ -631,13 +698,16 @@ function tvKeys(e) {
   if (!document.getElementById('bonus').classList.contains('hidden')) { bonusKeys(e); return; }
   var partyOpen = !document.getElementById('party').classList.contains('hidden');
   if (partyOpen) { closeParty(); e.preventDefault(); return; }
+  if ((k === 'Escape' || code === 27) && focus.inRow) { focus.inRow = false; renderTV(); e.preventDefault(); return; }
   if (k === 'ArrowRight' || code === 39) { moveFocus(1, 0); }
   else if (k === 'ArrowLeft' || code === 37) { moveFocus(-1, 0); }
   else if (k === 'ArrowDown' || code === 40) { moveFocus(0, 1); }
   else if (k === 'ArrowUp' || code === 38) { moveFocus(0, -1); }
   else if (k === 'Enter' || k === ' ' || code === 13 || code === 23 || code === 32) {
     if (focus.bar && focus.b === 2) openBonus();
+    else if (focus.bar && focus.b === 3) openTakeout();
     else if (focus.bar) { focus.bar = false; focus.r = 0; clampFocus(); paintFocus(); }
+    else if (tvMode === 'week' && !focus.inRow) openRow();
     else tvToggle(focus.c, focus.r, tvMode === 'week' ? focus.d : undefined);
   }
   else return;
@@ -661,6 +731,7 @@ function applyState(st) {
   var j = JSON.stringify(st);
   if (j === lastJson && S) return;          // nothing changed: leave the screen alone
   lastJson = j; S = st;
+  if (MODE === 'tv') cacheState();
   if (MODE === 'tv' || tvView) { clampFocus(); renderTV(); } else renderParent();
 }
 function refresh(force) {
@@ -763,7 +834,7 @@ function viewKids() {
       '<div class="row3"><div><small>This week</small><b class="money" style="color:#fde68a">' + money(k.pending) + '</b></div>' +
       '<div><small>💰 Savings</small><b class="money" style="color:#86efac">' + money(k.savings) + '</b></div>' +
       '<div><small>🛍️ Spending</small><b class="money" style="color:#7dd3fc">' + money(k.spending) + '</b></div></div>' +
-      '<div class="btns"><button class="btn red" data-act="spend" data-kid="' + k.id + '">Spend</button>' +
+      '<div class="btns"><button class="btn red" data-act="spend" data-kid="' + k.id + '">💵 Take out</button>' +
       '<button class="btn grn" data-act="add" data-kid="' + k.id + '">Add / bonus</button>' +
       '<button class="btn" data-act="move" data-kid="' + k.id + '">Move</button>' +
       '<button class="btn" data-act="today" data-kid="' + k.id + '">Today’s chores</button>' +
@@ -1062,7 +1133,7 @@ function viewWeek() {
     });
     h += '</div>';
   });
-  return h + '<div class="sub">The week runs Sunday to Saturday. Circles only show on the days each chore is scheduled. Missed days can be checked off later in the week, and future days can be done early.</div>';
+  return h + '<div class="sub">The week runs Monday to Sunday, so the weekend is for catching up. Circles only show on the days each chore is scheduled. Missed days can be checked off later in the week, and future days can be done early.</div>';
 }
 
 function viewChores() {
@@ -1140,7 +1211,7 @@ function closeModal() { document.getElementById('modal').className = 'hidden'; }
 
 function moneyModal(kind, kidId) {
   var k = kidById(kidId);
-  var title = {spend: 'Spend money', add: 'Add money / bonus', move: 'Move money'}[kind];
+  var title = {spend: 'Take money out', add: 'Add money / bonus', move: 'Move money'}[kind];
   var h = '<h3>' + title + ' — ' + esc(k.name) + '</h3><div class="sub">Savings ' + money(k.savings) + ' · Spending ' + money(k.spending) + '</div>';
   if (kind === 'move') {
     h += '<label>Direction</label><div class="seg" id="seg"><button class="on" data-v="spending">Savings → Spending</button><button data-v="savings">Spending → Savings</button></div>';
@@ -1148,7 +1219,9 @@ function moneyModal(kind, kidId) {
     h += '<label>' + (kind === 'spend' ? 'Take it from' : 'Put it in') + '</label><div class="seg" id="seg">' +
       '<button class="' + (kind === 'spend' ? 'on' : '') + '" data-v="spending">🛍️ Spending</button><button class="' + (kind === 'add' ? 'on' : '') + '" data-v="savings">💰 Savings</button></div>';
   }
-  h += '<label>Amount</label><input id="mAmt" type="number" inputmode="decimal" step="0.01" min="0" placeholder="0.00">' +
+  if (kind === 'spend') h += '<label>What for</label><div class="seg" id="seg2"><button class="on" data-v="spend">🛒 Spent it</button><button data-v="cash">💵 Cash out</button></div>';
+  h += '<label>Amount' + (kind === 'spend' ? ' <button class="btn" data-act="fillAll" style="padding:4px 10px;margin-left:8px;font-size:12px">All of it</button>' : '') + '</label>' +
+    '<input id="mAmt" type="number" inputmode="decimal" step="0.01" min="0" placeholder="0.00">' +
     '<label>Note (optional)</label><input id="mNote" placeholder="' + (kind === 'spend' ? 'e.g. Toy at Walmart' : kind === 'add' ? 'e.g. Helped stack wood' : '') + '">' +
     '<div class="btns" style="margin-top:16px"><button class="btn" data-act="close" style="flex:1">Cancel</button>' +
     '<button class="btn pri" style="flex:2" data-act="doMoney" data-kind="' + kind + '" data-kid="' + kidId + '">Save</button></div>';
@@ -1167,8 +1240,9 @@ function doMoney(kind, kidId) {
     S.ledger.unshift({ts: new Date().toISOString(), kidId: kidId, type: 'move', savings: bucket === 'savings' ? amt : -amt, spending: bucket === 'spending' ? amt : -amt, note: note || 'Moved money'});
   });
   if (kind === 'spend' && amt > k[bucket] + 0.001 && !confirm(k.name + ' only has ' + money(k[bucket]) + ' in ' + bucket + '. Go negative anyway?')) return;
-  var signed = kind === 'spend' ? -amt : amt, nt = note || (kind === 'spend' ? 'Spent' : 'Bonus');
-  act('txn', {kidId: kidId, bucket: bucket, amount: signed, note: nt, type: kind}, 'Saved', function () {
+  var why = kind === 'spend' && document.querySelector('#seg2 button.on') ? document.querySelector('#seg2 button.on').dataset.v : kind;
+  var signed = kind === 'spend' ? -amt : amt, nt = note || (kind === 'spend' ? (why === 'cash' ? 'Cash out' : 'Spent') : 'Bonus');
+  act('txn', {kidId: kidId, bucket: bucket, amount: signed, note: nt, type: why}, 'Saved', function () {
     k[bucket] = round2(k[bucket] + signed);
     S.ledger.unshift({ts: new Date().toISOString(), kidId: kidId, type: kind, savings: bucket === 'savings' ? signed : 0, spending: bucket === 'spending' ? signed : 0, note: nt});
   });
@@ -1199,7 +1273,7 @@ function choreModal(kidId, choreId) {
     '<div class="chips" style="margin-top:6px">' + ['🛏️','🪥','🧺','🧦','🧸','🍽️','🍴','🗑️','📚','🧹','🐶','🐱','🐔','🌱','🚗','🪵','🧼','👕','🎒','✏️'].map(function (e) {
       return '<button data-act="pickIcon" data-v="' + e + '">' + e + '</button>'; }).join('') + '</div>' +
     '<label>Pays ($)</label><input id="cVal" type="number" inputmode="decimal" step="0.05" min="0" value="' + Number(c.value).toFixed(2) + '">' +
-    '<label>Which days</label><div class="chips" id="dayChips">' + DAYS.map(function (x) {
+    '<label>Which days</label><div class="chips" id="dayChips">' + DAY_ORDER.map(function (i) { return DAYS[i]; }).map(function (x) {
       return '<button data-act="day" data-v="' + x + '" class="' + (editDays.indexOf(x) >= 0 ? 'on' : '') + '">' + x + '</button>'; }).join('') + '</div>' +
     '<label><input type="checkbox" id="cAct" style="width:auto"' + (c.active ? ' checked' : '') + '> Active (uncheck to pause)</label>' +
     '<div class="btns" style="margin-top:16px">' + (choreId ? '<button class="btn red" data-act="delChore" data-id="' + choreId + '">Delete</button>' : '') +
@@ -1211,10 +1285,10 @@ function choreModal(kidId, choreId) {
 // ---------- parent click router ----------
 document.addEventListener('click', function (e) {
   if (MODE !== 'parent' || tvView) return;
-  var t = e.target.closest ? e.target.closest('[data-act],[data-tab],#seg button') : null;
+  var t = e.target.closest ? e.target.closest('[data-act],[data-tab],.seg button') : null;
   if (!t) { if (e.target.id === 'modal') closeModal(); return; }
   if (t.dataset.tab) { tab = t.dataset.tab; renderParent(); return; }
-  if (t.parentNode && t.parentNode.id === 'seg') {
+  if (t.parentNode && t.parentNode.classList && t.parentNode.classList.contains('seg')) {
     Array.prototype.forEach.call(t.parentNode.children, function (b) { b.className = ''; });
     t.className = 'on'; return;
   }
@@ -1222,6 +1296,9 @@ document.addEventListener('click', function (e) {
   switch (a) {
     case 'spend': case 'add': case 'move': moneyModal(a, kid); break;
     case 'doMoney': doMoney(t.dataset.kind, kid); break;
+    case 'fillAll':
+      var fb = document.querySelector('#seg button.on').dataset.v, fk = kidById(document.querySelector('[data-act=doMoney]').dataset.kid);
+      document.getElementById('mAmt').value = Math.max(0, fk[fb]).toFixed(2); break;
     case 'today': todayModal(kid); break;
     case 'bonus':
       openModal('<h3>⭐ Bonus chore — ' + esc(kidById(kid).name) + '</h3><div class="sub">One time, any day this week (through Saturday). Shows at the bottom of their list.</div>' +
@@ -1336,11 +1413,19 @@ if (MODE === 'parent') {
   document.getElementById('loading').className = 'hidden';
   startParent();
 } else {
-  call('getState').then(function (st) {
-    S = st; lastJson = JSON.stringify(st);
+  var cachedTv = null;
+  try { cachedTv = JSON.parse(lsGet('choreState') || 'null'); } catch (x) {}
+  if (cachedTv && cachedTv.kids) {                    // draw the last board instantly, then catch up
+    S = cachedTv;
     document.getElementById('loading').className = 'hidden';
     startTV();
+  }
+  call('getState').then(function (st) {
+    document.getElementById('loading').className = 'hidden';
+    if (!cachedTv) { S = st; lastJson = JSON.stringify(st); cacheState(); startTV(); }
+    else { lastJson = ''; applyState(st); cacheState(); }
   }).catch(function (e) {
+    if (cachedTv) { toast('Can’t reach Google right now — showing the last saved board'); return; }
     document.getElementById('loading').textContent = 'Could not load chores: ' + errMsg(e);
     setTimeout(function () { location.reload(); }, 15000);
   });

@@ -23,17 +23,21 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 /** Full-screen TV app: shows the chore board and talks to the family's Google Apps Script backend. */
 public class MainActivity extends Activity {
     private WebView web;
     private boolean isTv;
-    private final ExecutorService pool = Executors.newFixedThreadPool(2);
+    private final ExecutorService pool = Executors.newFixedThreadPool(3);
+    private Future<String> prefetch;   // the first board download, started before the page has even loaded
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         isTv = detectTv();
+        if (isTv) prefetch = pool.submit(() -> post("getState", "[]"));
         if (isTv) getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN, WindowManager.LayoutParams.FLAG_FULLSCREEN);
         web = new WebView(this);
         WebSettings s = web.getSettings();
@@ -96,7 +100,17 @@ public class MainActivity extends Activity {
             pool.execute(() -> {
                 String reply;
                 try {
-                    reply = post(fn, argsJson);
+                    Future<String> early = null;
+                    if ("getState".equals(fn)) { synchronized (MainActivity.this) { early = prefetch; prefetch = null; } }
+                    if (early != null) {
+                        try { reply = early.get(45, TimeUnit.SECONDS); }
+                        catch (java.util.concurrent.ExecutionException ee) {
+                            Throwable t = ee.getCause();
+                            throw (t instanceof Exception) ? (Exception) t : ee;
+                        }
+                    } else {
+                        reply = post(fn, argsJson);
+                    }
                 } catch (Exception e) {
                     reply = "{\"ok\":false,\"error\":" + JSONObject.quote(friendly(e)) + "}";
                 }
